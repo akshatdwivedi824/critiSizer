@@ -125,7 +125,10 @@ class GeminiScorer:
         raise ScorerError("gemini_failed")
 
     def score(self, request: ScoringRequest) -> str:
-        prompt = build_prompt(request)
+        return self.generate_json(build_prompt(request))
+
+    def generate_json(self, prompt: str) -> str:
+        """One JSON-mode call with the same pacing, retries and daily cap."""
         self._ledger.check()
         url = f"{API_ROOT}/{self._model}:generateContent"
         payload = {

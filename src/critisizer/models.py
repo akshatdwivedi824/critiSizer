@@ -269,6 +269,11 @@ class Rating(Base):
             name="ck_ratings_status_allowed",
         ),
         Index("ix_ratings_policy_status", "policy_id", "status"),
+        CheckConstraint(
+            "lead_status IS NULL OR lead_status IN "
+            "('candidate', 'approved', 'rejected', 'collected')",
+            name="ck_ratings_lead_status_allowed",
+        ),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -276,12 +281,45 @@ class Rating(Base):
     policy_id: Mapped[int] = mapped_column(
         ForeignKey("policies.id", ondelete="CASCADE")
     )
+    # For a six-axis rating this is the rounded mean of the six aspect values,
+    # so the existing people's rating keeps working unchanged.
     value: Mapped[int] = mapped_column(SmallInteger)
     status: Mapped[str] = mapped_column(String(20), server_default="pending")
     comment: Mapped[str | None] = mapped_column(Text)
+    # Optional link the user gives to back up a claim in the comment.
+    source_url: Mapped[str | None] = mapped_column(Text)
+    # Filled by the pre-screen job (rating_screen.py); advice for the moderator,
+    # never a decision on its own.
+    screen_flags: Mapped[list[str] | None] = mapped_column(JSONB)
+    screen_note: Mapped[str | None] = mapped_column(Text)
+    claim: Mapped[str | None] = mapped_column(Text)
+    screened_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # A comment with a checkable claim and a source becomes a lead:
+    # candidate -> approved (by a person) -> collected (stored as a source item
+    # for the normal scoring and review pipeline), or rejected.
+    lead_status: Mapped[str | None] = mapped_column(String(20))
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )
+
+
+class RatingAspect(Base):
+    """One user's value for one aspect, part of a six-axis rating."""
+
+    __tablename__ = "rating_aspects"
+    __table_args__ = (
+        UniqueConstraint("rating_id", "aspect_id"),
+        CheckConstraint(
+            "value >= 0 AND value <= 100", name="ck_rating_aspects_value_range"
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    rating_id: Mapped[int] = mapped_column(
+        ForeignKey("ratings.id", ondelete="CASCADE"), index=True
+    )
+    aspect_id: Mapped[int] = mapped_column(ForeignKey("aspects.id"))
+    value: Mapped[int] = mapped_column(SmallInteger)
 
 
 class ScoreSnapshot(Base):

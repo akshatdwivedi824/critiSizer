@@ -12,6 +12,7 @@ from critisizer.models import (
     Indicator,
     Policy,
     Rating,
+    RatingAspect,
     RubricVersion,
     RubricWeight,
     SourceItem,
@@ -20,6 +21,7 @@ from critisizer.schemas import (
     AspectScoreOut,
     EvidenceOut,
     IndicatorOut,
+    PeopleAspectOut,
     PolicyDetail,
     PolicySummary,
 )
@@ -278,13 +280,52 @@ def _partial_score(
         return None
 
 
+def people_aspects(
+    session: Session, policy_id: int, aspects: list[Aspect], min_ratings: int
+) -> tuple[list[PeopleAspectOut], bool]:
+    """Per-aspect means of accepted six-axis ratings. Each aspect's average is
+    shown only once at least min_ratings accepted ratings cover it."""
+    rows = session.execute(
+        select(
+            RatingAspect.aspect_id,
+            func.avg(RatingAspect.value),
+            func.count(RatingAspect.id),
+        )
+        .join(Rating, Rating.id == RatingAspect.rating_id)
+        .where(Rating.policy_id == policy_id, Rating.status == "accepted")
+        .group_by(RatingAspect.aspect_id)
+    ).all()
+    found = {aspect_id: (Decimal(str(avg)), count) for aspect_id, avg, count in rows}
+    out = []
+    for aspect in aspects:
+        avg, count = found.get(aspect.id, (None, 0))
+        shown = avg is not None and count >= min_ratings
+        out.append(
+            PeopleAspectOut(
+                code=aspect.code,
+                name=aspect.name,
+                average=_r(avg) if shown else None,
+                count=count,
+            )
+        )
+    return out, all(a.average is not None for a in out) and bool(out)
+
+
 def build_policy_detail(
     session: Session, policy: Policy, rubric: Rubric
 ) -> PolicyDetail:
     aspects = session.scalars(select(Aspect).order_by(Aspect.id)).all()
     progress = policy_progress(session, policy.id)
     sources, outlets = evidence_depth(session, policy.id)
-    depth = {"source_count": sources, "outlet_count": outlets}
+    people, people_visible = people_aspects(
+        session, policy.id, list(aspects), rubric.min_ratings
+    )
+    depth = {
+        "source_count": sources,
+        "outlet_count": outlets,
+        "people_aspects": people,
+        "people_aspects_visible": people_visible,
+    }
 
     if progress.resolved == 0:
         return PolicyDetail(

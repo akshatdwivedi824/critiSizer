@@ -1,8 +1,10 @@
-from decimal import Decimal
+from datetime import datetime
+from decimal import ROUND_HALF_UP, Decimal
+from typing import Annotated
 
 from fastapi import APIRouter, HTTPException, Response
 from psycopg.errors import UniqueViolation
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator, model_validator
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
@@ -10,7 +12,14 @@ from critisizer import cache
 from critisizer.auth import CurrentUser
 from critisizer.deps import SessionDep
 from critisizer.formatting import round_score
-from critisizer.models import Policy, Rating, RubricVersion, ScoreSnapshot
+from critisizer.models import (
+    Aspect,
+    Policy,
+    Rating,
+    RatingAspect,
+    RubricVersion,
+    ScoreSnapshot,
+)
 from critisizer.schemas import PolicyDetail, PolicySummary, SnapshotOut
 from critisizer.scorecard import (
     build_policy_detail,
@@ -105,9 +114,41 @@ def get_policy_history(slug: str, session: SessionDep) -> list[SnapshotOut]:
     return [_snapshot_out(snapshot, label) for snapshot, label in rows]
 
 
+AspectValue = Annotated[int, Field(strict=True, ge=0, le=100)]
+
+
 class RatingIn(BaseModel):
-    value: int = Field(strict=True, ge=0, le=100)
+    """Either one overall value (the original form) or all six aspect values.
+
+    A six-axis rating stores each aspect value and keeps value = the rounded
+    mean of the six, so the people's rating keeps working unchanged.
+    """
+
+    value: int | None = Field(default=None, strict=True, ge=0, le=100)
+    aspects: dict[str, AspectValue] | None = None
     comment: str | None = Field(default=None, max_length=1000)
+    source_url: str | None = Field(default=None, max_length=500)
+
+    @field_validator("comment")
+    @classmethod
+    def _blank_comment_is_none(cls, value: str | None):
+        return value.strip() or None if value is not None else None
+
+    @field_validator("source_url")
+    @classmethod
+    def _http_link_only(cls, value: str | None):
+        if value is None or not value.strip():
+            return None
+        value = value.strip()
+        if not value.startswith(("http://", "https://")):
+            raise ValueError("source link must start with http:// or https://")
+        return value
+
+    @model_validator(mode="after")
+    def _one_form(self):
+        if (self.value is None) == (self.aspects is None):
+            raise ValueError("send either value or aspects, not both")
+        return self
 
 
 class RatingOut(BaseModel):
@@ -115,6 +156,17 @@ class RatingOut(BaseModel):
     policy_slug: str
     value: int
     status: str
+    aspects: dict[str, int] | None = None
+    created_at: datetime | None = None
+
+
+def _aspect_values(session, rating_id: int) -> dict[str, int] | None:
+    rows = session.execute(
+        select(Aspect.code, RatingAspect.value)
+        .join(Aspect, Aspect.id == RatingAspect.aspect_id)
+        .where(RatingAspect.rating_id == rating_id)
+    ).all()
+    return {code: value for code, value in rows} or None
 
 
 @router.post("/policies/{slug}/ratings", response_model=RatingOut, status_code=201)
@@ -133,15 +185,36 @@ def rate_policy(
     policy = session.scalar(select(Policy).where(Policy.slug == slug))
     if policy is None:
         raise HTTPException(status_code=404, detail="Policy not found")
+
+    aspect_ids: dict[str, int] = {}
+    value = body.value
+    if body.aspects is not None:
+        aspect_ids = dict(session.execute(select(Aspect.code, Aspect.id)).all())
+        if set(body.aspects) != set(aspect_ids):
+            raise HTTPException(
+                status_code=422,
+                detail="Rate every aspect exactly once: " + ", ".join(sorted(aspect_ids)),
+            )
+        mean = Decimal(sum(body.aspects.values())) / len(body.aspects)
+        value = int(mean.quantize(Decimal(1), rounding=ROUND_HALF_UP))
+
     rating = Rating(
         user_id=user.id,
         policy_id=policy.id,
-        value=body.value,
+        value=value,
         comment=body.comment,
+        source_url=body.source_url,
     )
     try:
         with session.begin_nested():
             session.add(rating)
+            session.flush()
+            for code, number in (body.aspects or {}).items():
+                session.add(
+                    RatingAspect(
+                        rating_id=rating.id, aspect_id=aspect_ids[code], value=number
+                    )
+                )
     except IntegrityError as exc:
         if isinstance(exc.orig, UniqueViolation):
             raise HTTPException(409, "You have already rated this policy") from exc
@@ -152,4 +225,28 @@ def rate_policy(
         policy_slug=policy.slug,
         value=rating.value,
         status=rating.status,
+        aspects=body.aspects,
+        created_at=rating.created_at,
+    )
+
+
+@router.get("/policies/{slug}/ratings/mine", response_model=RatingOut)
+def my_rating(slug: str, user: CurrentUser, session: SessionDep) -> RatingOut:
+    """The signed-in user's rating of this policy. Ratings are locked once sent,
+    so the page uses this to show the rating instead of the form."""
+    row = session.execute(
+        select(Rating, Policy.slug)
+        .join(Policy, Policy.id == Rating.policy_id)
+        .where(Policy.slug == slug, Rating.user_id == user.id)
+    ).first()
+    if row is None:
+        raise HTTPException(status_code=404, detail="No rating yet")
+    rating, policy_slug = row
+    return RatingOut(
+        id=rating.id,
+        policy_slug=policy_slug,
+        value=rating.value,
+        status=rating.status,
+        aspects=_aspect_values(session, rating.id),
+        created_at=rating.created_at,
     )

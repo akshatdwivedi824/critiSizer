@@ -7,6 +7,7 @@ evidence are in the shape that counts toward the rating. A projected aspect is
 drawn as a dashed ring and a star, and is never part of the number.
 """
 
+import json
 import math
 from dataclasses import dataclass, field
 from html import escape
@@ -17,6 +18,7 @@ from critisizer.schemas import (
     IndicatorOut,
     PolicyDetail,
 )
+from critisizer.ui_assets import PAGES_JS, SITE_CSS, SITE_JS
 
 SCOPE_NOTE = (
     "Scores are editorial and record negatives only; this is not a full "
@@ -550,7 +552,7 @@ SEARCH_SCRIPT = """
 (function () {
   var q = document.getElementById('q');
   if (!q) return;
-  var items = [].slice.call(document.querySelectorAll('.pcard'));
+  var items = [].slice.call(document.querySelectorAll('[data-text]'));
   var groups = [].slice.call(document.querySelectorAll('[data-group]'));
   var none = document.getElementById('none');
   function run() {
@@ -560,7 +562,7 @@ SEARCH_SCRIPT = """
       el.hidden = !ok;
       if (ok) shown++;
     });
-    groups.forEach(function (g) { g.hidden = !g.querySelector('.pcard:not([hidden])'); });
+    groups.forEach(function (g) { g.hidden = !g.querySelector('[data-text]:not([hidden])'); });
     none.hidden = shown !== 0;
   }
   q.addEventListener('input', run);
@@ -568,8 +570,113 @@ SEARCH_SCRIPT = """
 """
 
 
-def layout(title: str, body: str, *, search: bool = False) -> str:
+TAGLINE = "The more the worrier"
+ARROW = (
+    "<svg class='arr' width='20' height='20' viewBox='0 0 24 24' aria-hidden='true'>"
+    "<path d='M4 12h15'/><path d='M13 6l6 6-6 6'/></svg>"
+)
+HEXMARK = (
+    "<svg width='18' height='18' viewBox='0 0 24 24' aria-hidden='true'>"
+    "<path d='M12 2.5l8.2 4.75v9.5L12 21.5l-8.2-4.75v-9.5z'/></svg>"
+)
+
+
+def _json_script(element_id: str, data: object) -> str:
+    """Data for a page script. <, > and & are escaped so the JSON cannot end
+    the script element or start markup."""
+    text = (
+        json.dumps(data, ensure_ascii=False, separators=(",", ":"))
+        .replace("<", "\\u003c")
+        .replace(">", "\\u003e")
+        .replace("&", "\\u0026")
+    )
+    return f"<script type='application/json' id='{element_id}'>{text}</script>"
+
+
+def search_items(views: list[PolicyDetail]) -> list[dict]:
+    """The header search list: name, year, slug and overall (None if unrated)."""
+    return [
+        {
+            "slug": v.slug,
+            "name": v.name,
+            "year": v.year,
+            "overall": v.overall_rating if v.rated else None,
+        }
+        for v in _ranked(views)
+    ]
+
+
+def _header(active: str | None, searchable: bool) -> str:
+    def link(key: str, href: str, label: str) -> str:
+        on = " on" if key == active else ""
+        current = " aria-current='page'" if key == active else ""
+        return f"<a class='lab lnk{on}' href='{href}'{current}>{label}</a>"
+
+    search = ""
+    panel = ""
+    if searchable:
+        search = (
+            "<button id='srch-btn' class='lab lnk' type='button' "
+            "aria-expanded='false' aria-controls='srch'>"
+            "<svg width='15' height='15' viewBox='0 0 24 24' aria-hidden='true' "
+            "style='fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round'>"
+            "<circle cx='11' cy='11' r='7'/><line x1='16.5' y1='16.5' x2='21' y2='21'/>"
+            "</svg>Search</button>"
+        )
+        panel = (
+            "<div id='srch' class='srch' hidden>"
+            "<label class='lab' for='srch-q' style='color:var(--muted)'>"
+            "Search policies</label>"
+            "<input id='srch-q' type='search' autocomplete='off' "
+            "placeholder='GST, Agnipath, farm laws…'>"
+            "<ol></ol><p class='msg' hidden>No policy matches that search.</p></div>"
+        )
+    return (
+        "<header class='hdr'><div class='hdr-in'>"
+        f"<a class='brand2' href='/'>{HEXMARK}critiSizer"
+        f"<span class='tagline'>{escape(TAGLINE)}</span></a>"
+        "<nav class='nav2' aria-label='Main'>"
+        f"{search}{link('rate', '/rate', 'Rate it yourself')}"
+        f"{link('compare', '/compare', 'Compare')}"
+        "<button id='theme' class='lab lnk' type='button'>Light mode</button>"
+        f"</nav></div>{panel}</header>"
+    )
+
+
+def _site_footer() -> str:
+    return (
+        "<footer class='foot2'><div><p style='margin:0'>critiSizer · "
+        f"{escape(TAGLINE)}</p><nav aria-label='Footer'>"
+        "<a class='lnk' href='/'>Policies</a>"
+        "<a class='lnk' href='/rate'>Rate it yourself</a>"
+        "<a class='lnk' href='/compare'>Compare</a></nav></div>"
+        "<p class='wordmark' aria-hidden='true'>critiSizer</p></footer>"
+    )
+
+
+def layout(
+    title: str,
+    body: str,
+    *,
+    search: bool = False,
+    active: str | None = None,
+    wide: bool = False,
+    items: list[dict] | None = None,
+    data: dict | None = None,
+) -> str:
+    """The page shell. `wide` pages (Home, Compare, Rate) run edge to edge;
+    policy pages keep the narrow reading column. `items` feeds the header
+    search; `data` feeds the interactive page script."""
     script = THEME_SCRIPT + (SEARCH_SCRIPT if search else "")
+    if items is not None:
+        script += SITE_JS
+    if data is not None:
+        script += PAGES_JS
+    main = (
+        f"<main class='page'>{body}</main>"
+        if wide
+        else f"<div class='wrap'>{body}</div>"
+    )
     return (
         "<!doctype html><html lang='en'><head><meta charset='utf-8'>"
         "<meta name='viewport' content='width=device-width, initial-scale=1'>"
@@ -579,11 +686,11 @@ def layout(title: str, body: str, *, search: bool = False) -> str:
         "<link rel='stylesheet' href='https://fonts.googleapis.com/css2?"
         "family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;700"
         "&display=swap'>"
-        f"<script>{HEAD_SCRIPT}</script><style>{CSS}</style></head><body>"
-        "<div class='wrap'><div class='site'>"
-        "<a class='brand' href='/'>critiSizer</a>"
-        "<button id='theme' type='button'>Light mode</button></div>"
-        f"{body}</div><script>{script}</script></body></html>"
+        f"<script>{HEAD_SCRIPT}</script><style>{CSS}{SITE_CSS}</style></head><body>"
+        f"{_header(active, items is not None)}{main}{_site_footer()}"
+        f"{_json_script('cz-search', items) if items is not None else ''}"
+        f"{_json_script('cz-data', data) if data is not None else ''}"
+        f"<script>{script}</script></body></html>"
     )
 
 
@@ -682,7 +789,8 @@ def policy_html(view: PolicyDetail, extras: PageExtras, needed: int) -> str:
     return f"{crumb}{head}{nutshell}{top}{cards}{other}{_footer(view)}"
 
 
-def home_html(views: list[PolicyDetail], needed: int) -> str:
+def _ranked(views: list[PolicyDetail]) -> list[PolicyDetail]:
+    """Rated policies first, highest rating first; then the rest by progress."""
     rated = sorted(
         (v for v in views if v.rated and v.overall_rating is not None),
         key=lambda v: (-(v.overall_rating or 0), v.name),
@@ -691,47 +799,311 @@ def home_html(views: list[PolicyDetail], needed: int) -> str:
         (v for v in views if not (v.rated and v.overall_rating is not None)),
         key=lambda v: (-v.aspects_assessed, v.name),
     )
+    return rated + rest
 
-    def card(view: PolicyDetail) -> str:
+
+STATE = {
+    "scored": "scored",
+    "no_negative_evidence": "none",
+    "projected": "projected",
+    "too_early": "early",
+}
+
+
+def _axis(aspect: AspectScoreOut | None) -> dict:
+    """One axis for the page script: s = scored | none | projected | early | na,
+    v = its value (None when it has none), n = 'look again' month, find = the
+    reviewed findings as [name, score, projected], highest first."""
+    if aspect is None:
+        return {"s": "na", "v": None, "n": None, "find": []}
+    state = STATE.get(aspect.status, "na")
+    value = _value(aspect)
+    if value is not None:
+        value = round(value, 1)
+        value = int(value) if float(value).is_integer() else value
+    findings = sorted(aspect.indicators, key=lambda i: -i.score)
+    return {
+        "s": state,
+        "v": value,
+        "n": aspect.review_date.strftime("%B %Y") if aspect.review_date else None,
+        "find": [
+            [
+                ind.name,
+                int(ind.score) if float(ind.score).is_integer() else ind.score,
+                ind.evidence_status == "projected",
+            ]
+            for ind in findings
+        ],
+    }
+
+
+def page_data(views: list[PolicyDetail]) -> dict:
+    """Everything the Home hero, Compare and Rate scripts need, from the same
+    view objects the policy pages use."""
+    names = {}
+    for view in views:
+        for aspect in view.aspects:
+            names.setdefault(aspect.code, aspect.name)
+    policies = []
+    for view in _ranked(views):
+        by_code = {a.code: a for a in view.aspects}
+        policies.append(
+            {
+                "slug": view.slug,
+                "name": view.name,
+                "year": view.year,
+                "overall": view.overall_rating if view.rated else None,
+                "assessed": view.aspects_assessed,
+                "ax": [_axis(by_code.get(code)) for code, _ in ORDER],
+            }
+        )
+    return {
+        "codes": [code for code, _ in ORDER],
+        "labels": [label for _, label in ORDER],
+        "names": [names.get(code, label) for code, label in ORDER],
+        "questions": [QUESTIONS[code] for code, _ in ORDER],
+        "policies": policies,
+    }
+
+
+def _disclaimer() -> str:
+    return (
+        "<p class='msg' style='max-width:720px'>"
+        f"{escape(DISCLAIMER)}</p>"
+    )
+
+
+def home_html(views: list[PolicyDetail], needed: int) -> str:
+    ranked = _ranked(views)
+    rated = [v for v in ranked if v.rated and v.overall_rating is not None]
+
+    hero = (
+        "<section class='gridbg'><div class='glow' aria-hidden='true' "
+        "style='right:4%;top:6%;width:720px;height:720px'></div>"
+        "<div class='hero'><div class='rise'>"
+        "<p class='lab kick'>A scorecard of documented criticism</p>"
+        "<h1 class='big'>Indian government policies,<br>"
+        "<span>measured by their</span><br>criticism.</h1>"
+        "<p class='lede'>A higher score means more documented criticism, from named "
+        "sources. Six aspects per policy, every finding reviewed by a person.</p>"
+        "<div class='ctas'>"
+        f"<a class='lab btn' href='#policies'>Explore the policies {ARROW}</a>"
+        f"<a class='lab lnk' href='/rate' style='color:var(--fg)'>Rate one yourself "
+        f"{ARROW}</a></div></div>"
+    )
+    if rated:
+        hero += (
+            "<div class='herohex rise' style='animation-delay:150ms'>"
+            "<svg id='hero-hex' viewBox='0 0 480 460' role='img' "
+            "aria-label='Featured policy hexagon'></svg>"
+            "<div class='heromet'><b id='hero-score'></b><span id='hero-name'></span></div>"
+            "<div id='hero-dots' class='dots' role='group' "
+            "aria-label='Featured policy'></div></div>"
+        )
+    hero += "</div></section>"
+
+    marquee = ""
+    if rated:
+        names = "".join(
+            f"<span>{escape(v.name)}<b>{v.overall_rating:.1f}</b><i>/</i></span>"
+            for v in rated
+        )
+        marquee = f"<div class='marq' aria-hidden='true'><div>{names}{names}</div></div>"
+
+    def row(i: int, view: PolicyDetail) -> str:
         if view.rated and view.overall_rating is not None:
-            score = f"<div class='pscore'>{view.overall_rating:.1f}</div>"
+            score = f"<span class='pscore'>{view.overall_rating:.1f}</span>"
+            tag = "<span class='tag'>Rated</span>"
         elif view.scored:
             score = (
-                "<div class='pscore'><small>Not yet rated<br>"
-                f"{view.aspects_assessed} of {needed} aspects</small></div>"
+                "<span class='pscore'><small class='msg'>Not yet rated<br>"
+                f"{view.aspects_assessed} of {needed} aspects</small></span>"
             )
+            tag = "<span class='tag dim'>Not yet rated</span>"
         else:
-            score = "<div class='pscore'><small>Not yet scored</small></div>"
+            score = "<span class='pscore'><small class='msg'>Not yet scored</small></span>"
+            tag = "<span class='tag dim'>Not yet scored</span>"
         text = escape(f"{view.name} {view.year} {view.summary or ''}".lower())
         return (
-            f"<a class='pcard' href='/policies/{escape(view.slug)}' "
-            f"data-text='{text}'>{hexagon_svg(view.aspects, mini=True)}"
-            f"<div><h3>{escape(view.name)} <span>({view.year})</span></h3>"
-            f"<p>{escape(view.summary or '')}</p></div>{score}</a>"
-        )
-
-    def group(title: str, items: list[PolicyDetail], key: str) -> str:
-        if not items:
-            return ""
-        return (
-            f"<section data-group='{key}'><h2 class='group-h'>{title}</h2>"
-            f"<div class='plist'>{''.join(card(v) for v in items)}</div></section>"
+            f"<li data-text='{text}'><a class='prow' href='/policies/{escape(view.slug)}'>"
+            f"<span class='num'>{i + 1:02d}</span>"
+            f"{hexagon_svg(view.aspects, mini=True)}"
+            f"<span class='body'><span class='tags'>{tag}{view.year}</span>"
+            f"<h3>{escape(view.name)}</h3>"
+            f"<p>{escape(view.summary or '')}</p></span>{score}{ARROW}</a></li>"
         )
 
     if not views:
-        listing = "<p>No policies yet. Run <code>scripts/seed.py</code>.</p>"
+        listing = "<p class='msg'>No policies yet. Run <code>scripts/seed.py</code>.</p>"
     else:
         listing = (
-            group("Rated", rated, "rated")
-            + group("Not yet rated", rest, "rest")
-            + "<p id='none' hidden>No policy matches that search.</p>"
+            f"<ol class='plist2' data-group='all'>"
+            f"{''.join(row(i, v) for i, v in enumerate(ranked))}</ol>"
+            "<p id='none' class='msg' hidden>No policy matches that search.</p>"
         )
-    intro = (
-        "<header class='intro'><h1>critiSizer</h1>"
-        "<p>A scorecard of documented criticism of Indian government policies. "
-        "A higher score means more documented criticism, from named sources.</p>"
-        "<input id='q' class='search' type='search' autocomplete='off' "
-        "placeholder='Search policies' aria-label='Search policies'></header>"
+    policies = (
+        "<section id='policies' class='sec'><div class='listhead'><div>"
+        "<p class='lab kick'>The policies</p>"
+        f"<h2 class='h2'>{len(views)} policies.<br><span>Ranked by documented "
+        "criticism.</span></h2></div>"
+        "<div class='filter'><label class='lab' for='q' style='color:var(--muted)'>"
+        "Filter the list</label><input id='q' class='uline' type='search' "
+        "autocomplete='off' placeholder='Name, year or topic'></div></div>"
+        f"{listing}</section>"
     )
-    foot = f"<footer class='foot'><span>{escape(DISCLAIMER)}</span></footer>"
-    return f"{intro}{listing}{foot}"
+    ways = (
+        "<section class='sec' style='padding-top:24px'>"
+        "<p class='lab kick'>Three ways in</p><div class='ways'>"
+        "<div><span>01</span><h3>Read the<br>scorecard</h3><p>Six aspects per "
+        "policy, each scored from reviewed findings with named sources. Projected "
+        "and unassessed axes are shown, never hidden.</p>"
+        f"<a class='lab lnk' href='#policies'>Browse policies {ARROW}</a></div>"
+        "<div><span>02</span><h3>Rate it<br>yourself</h3><p>Set the six axes and "
+        "watch your hexagon form over the editors', so you see where you disagree "
+        "before you submit.</p>"
+        f"<a class='lab lnk' href='/rate'>Start rating {ARROW}</a></div>"
+        "<div><span>03</span><h3>Compare<br>two policies</h3><p>Overlay any two "
+        "policies on one hexagon and see who drew more criticism, aspect by aspect, "
+        "with the findings behind it.</p>"
+        f"<a class='lab lnk' href='/compare'>Open compare {ARROW}</a></div>"
+        f"</div>{_disclaimer()}</section>"
+    )
+    return f"{hero}{marquee}{policies}{ways}"
+
+
+def _select(element_id: str, views: list[PolicyDetail], chosen: int) -> str:
+    options = "".join(
+        f"<option value='{i}'{' selected' if i == chosen else ''}>"
+        f"{escape(v.name)} ({v.year}) · "
+        f"{f'{v.overall_rating:.1f}' if v.rated and v.overall_rating is not None else 'not yet rated'}"
+        "</option>"
+        for i, v in enumerate(views)
+    )
+    return f"<select id='{element_id}' class='uline'>{options}</select>"
+
+
+NOSCRIPT = (
+    "<noscript><p class='msg'>This page needs JavaScript. Every score is also on "
+    "the <a href='/'>policy pages</a>.</p></noscript>"
+)
+
+
+def compare_html(views: list[PolicyDetail]) -> str:
+    ranked = _ranked(views)
+    if len(ranked) < 2:
+        return (
+            "<section class='sec'><p class='lab kick'>Compare</p>"
+            "<h1 class='big'>Nothing to compare yet.</h1>"
+            "<p class='lede'>Compare needs at least two policies.</p></section>"
+        )
+    return (
+        "<section class='gridbg'><div class='sec' style='padding-bottom:56px'>"
+        "<div class='rise'><p class='lab kick'>Compare</p>"
+        f"<h1 class='big' style='font-size:clamp(40px,5.4vw,72px)'>"
+        f"<em id='nameA' class='cA' style='font-style:normal'>{escape(ranked[0].name)}</em>"
+        "<br><span>versus</span> "
+        f"<em id='nameB' class='cB' style='font-style:normal'>{escape(ranked[1].name)}</em>"
+        "</h1></div>"
+        "<div class='pick rise' style='animation-delay:100ms'>"
+        "<div><label class='lab cA' for='pa'><span class='dotA'></span>Policy A</label>"
+        f"{_select('pa', ranked, 0)}</div>"
+        "<button id='swap' class='swap' type='button' aria-label='Swap the two policies'>"
+        "<svg width='20' height='20' viewBox='0 0 24 24' aria-hidden='true' "
+        "style='fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;"
+        "stroke-linejoin:round'><path d='M7 7h12l-3-3'/><path d='M17 17H5l3 3'/></svg>"
+        "</button>"
+        "<div><label class='lab cB' for='pb'><span class='dotB'></span>Policy B</label>"
+        f"{_select('pb', ranked, 1)}</div></div>{NOSCRIPT}</div></section>"
+        "<section id='compare' class='split'>"
+        "<div class='bighex rise' style='animation-delay:150ms'>"
+        "<div class='glow' aria-hidden='true'></div>"
+        "<svg id='cmp-hex' viewBox='0 0 460 440' role='img' "
+        "aria-label='Two policies on one hexagon' style='position:relative'></svg>"
+        "<div id='cmp-legend' class='legend'></div>"
+        "<p class='hint'>Solid edges join counted scores. Dashed edges lead to "
+        "projected values (*) or to open dots at the 50 mark for axes not assessed "
+        "yet.</p></div>"
+        "<div class='rows'><div class='rowshead'><span class='lab'>Six aspects</span>"
+        "<span>Tap to compare · tap again to clear</span></div>"
+        "<div id='cmp-rows' class='rowlist'></div>"
+        "<div id='cmp-verdict' class='verdict' aria-live='polite'></div>"
+        f"{_disclaimer()}</div></section>"
+    )
+
+
+def rate_html(views: list[PolicyDetail]) -> str:
+    ranked = _ranked(views)
+    if not ranked:
+        return (
+            "<section class='sec'><p class='lab kick blue'>Rate it yourself</p>"
+            "<h1 class='big'>Nothing to rate yet.</h1></section>"
+        )
+    steps = "".join(
+        f"<li><span>{i + 1:02d}</span>{label}</li>"
+        for i, label in enumerate(("Pick a policy", "Set the six axes", "Submit"))
+    )
+    return (
+        "<section class='gridbg'><div class='sec' style='padding-bottom:56px'>"
+        "<div class='rise'><p class='lab kick blue'>Rate it yourself</p>"
+        "<h1 class='big' style='font-size:clamp(40px,5.4vw,72px)'>How much criticism"
+        "<br><span>does it deserve?</span></h1>"
+        "<p class='lede'>Set each axis and your hexagon forms over the editors', so "
+        "you see where you disagree before you submit. Our team and model verify "
+        "every rating before it counts, and each person rates a policy once.</p></div>"
+        f"<ol id='steps' class='steps rise' style='animation-delay:80ms'>{steps}</ol>"
+        "<div class='rise' style='margin-top:40px;max-width:560px;"
+        "animation-delay:120ms'><label class='lab' for='rp' "
+        "style='color:var(--muted)'>Policy</label>"
+        f"<select id='rp' class='uline rsel'>"
+        + "".join(
+            f"<option value='{i}'>{escape(v.name)} ({v.year})</option>"
+            for i, v in enumerate(ranked)
+        )
+        + f"</select></div>{NOSCRIPT}</div></section>"
+        "<section id='rate' class='split'>"
+        "<div class='bighex rise' style='animation-delay:150ms'>"
+        "<div class='glow' aria-hidden='true'></div>"
+        "<svg id='rate-hex' viewBox='0 0 460 440' role='img' "
+        "aria-label='Your hexagon over the editors' style='position:relative'></svg>"
+        "<div class='legend'><div><b id='ed-ov' class='cA'></b><small>Editors</small>"
+        "</div><div class='B'><b id='you-ov' class='cB'></b>"
+        "<small>You · average of six</small></div></div></div>"
+        "<div class='rows'><div class='rowshead'><span class='lab'>Six aspects</span>"
+        "</div><div id='rate-rows' class='rowlist'></div>"
+        "<div id='gap' class='panel' aria-live='polite'></div>"
+        "<div id='auth' class='panel' hidden><p class='lab kick blue'>Sign in to "
+        "submit</p><h2>One rating per person, per policy.</h2>"
+        "<p>Your rating is locked once sent, and verified before it counts.</p>"
+        "<div class='auth' style='margin-top:20px'>"
+        "<div class='field'><label class='lab' for='em'>Email</label>"
+        "<input id='em' class='uline' type='email' autocomplete='email'></div>"
+        "<div class='field'><label class='lab' for='pw'>Password</label>"
+        "<input id='pw' class='uline' type='password' "
+        "autocomplete='current-password'></div></div>"
+        "<div class='ctas' style='margin-top:28px'>"
+        f"<button id='signin' class='lab btn blue' type='button'>Sign in {ARROW}"
+        "</button><button id='signup' class='lab lnk' type='button'>"
+        "Create an account</button></div>"
+        "<p id='auth-msg' class='msg' hidden></p></div>"
+        "<form id='send' class='panel' hidden>"
+        "<div class='field'><label class='lab' for='cm'>Comment (optional)</label>"
+        "<textarea id='cm' maxlength='1000' placeholder='What should the editors "
+        "know? Say what happened, not what you feel.'></textarea>"
+        "<small>Comments are not published. Our model and team check any factual "
+        "claim; a verified one can become a reviewed finding.</small></div>"
+        "<div class='field'><label class='lab' for='src'>Source link (optional)"
+        "</label><input id='src' class='uline' type='url' maxlength='500' "
+        "placeholder='https://'><small>A news report or official document that "
+        "backs your comment.</small></div>"
+        "<div class='ctas' style='margin-top:32px'>"
+        f"<button class='lab btn blue' type='submit'>Submit my rating {ARROW}</button>"
+        "<button id='from-editors' class='lab lnk' type='button'>Start from the "
+        "editors' scores</button><button id='signout' class='lab lnk' "
+        "type='button'>Sign out</button></div>"
+        "<p id='rate-msg' class='msg' hidden></p></form>"
+        "<div id='locked' class='panel' hidden><p class='lab kick blue'>Submitted</p>"
+        "<h2></h2><p class='status'></p><div class='ctas' style='margin-top:28px'>"
+        f"<a class='lab btn plain' href='/compare'>Compare it with another {ARROW}"
+        "</a></div></div>"
+        f"{_disclaimer()}</div></section>"
+    )

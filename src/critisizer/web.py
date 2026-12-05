@@ -9,10 +9,21 @@ from sqlalchemy.orm import Session
 
 from critisizer.deps import SessionDep
 from critisizer.models import Policy, PolicyAim
-from critisizer.render import PageExtras, home_html, layout, policy_html
+from critisizer.render import (
+    PageExtras,
+    compare_html,
+    home_html,
+    layout,
+    page_data,
+    policy_html,
+    rate_html,
+    search_items,
+)
+from critisizer.schemas import PolicyDetail
 from critisizer.scorecard import (
     MIN_ASSESSED,
     build_policy_detail,
+    build_policy_summary,
     load_active_rubric,
 )
 from critisizer.scoring.engine import Rubric
@@ -68,13 +79,56 @@ def _extras(session: Session, policy: Policy) -> PageExtras:
     )
 
 
-@router.get("/", response_class=HTMLResponse)
-def index(session: SessionDep) -> HTMLResponse:
+def _all_views(session: Session) -> list[PolicyDetail]:
     policies = session.scalars(select(Policy).order_by(Policy.name)).all()
     rubric = _rubric(session)
-    views = [build_policy_detail(session, p, rubric) for p in policies]
+    return [build_policy_detail(session, p, rubric) for p in policies]
+
+
+@router.get("/", response_class=HTMLResponse)
+def index(session: SessionDep) -> HTMLResponse:
+    views = _all_views(session)
     needed = min(MIN_ASSESSED, views[0].aspects_total) if views else MIN_ASSESSED
-    return HTMLResponse(layout("critiSizer", home_html(views, needed), search=True))
+    return HTMLResponse(
+        layout(
+            "critiSizer",
+            home_html(views, needed),
+            search=True,
+            wide=True,
+            items=search_items(views),
+            data=page_data(views),
+        )
+    )
+
+
+@router.get("/compare", response_class=HTMLResponse)
+def compare_page(session: SessionDep) -> HTMLResponse:
+    views = _all_views(session)
+    return HTMLResponse(
+        layout(
+            "Compare · critiSizer",
+            compare_html(views),
+            active="compare",
+            wide=True,
+            items=search_items(views),
+            data=page_data(views),
+        )
+    )
+
+
+@router.get("/rate", response_class=HTMLResponse)
+def rate_page(session: SessionDep) -> HTMLResponse:
+    views = _all_views(session)
+    return HTMLResponse(
+        layout(
+            "Rate it yourself · critiSizer",
+            rate_html(views),
+            active="rate",
+            wide=True,
+            items=search_items(views),
+            data=page_data(views),
+        )
+    )
 
 
 @router.get("/policies/{slug}", response_class=HTMLResponse)
@@ -82,7 +136,13 @@ def policy_page(slug: str, session: SessionDep) -> HTMLResponse:
     policy = session.scalar(select(Policy).where(Policy.slug == slug))
     if policy is None:
         raise HTTPException(status_code=404, detail="Policy not found")
-    view = build_policy_detail(session, policy, _rubric(session))
+    rubric = _rubric(session)
+    view = build_policy_detail(session, policy, rubric)
     needed = min(MIN_ASSESSED, view.aspects_total)
     body = policy_html(view, _extras(session, policy), needed)
-    return HTMLResponse(layout(view.name, body))
+    # The header search lists every policy; the page body is unchanged.
+    others = [
+        build_policy_summary(session, p, rubric)
+        for p in session.scalars(select(Policy).order_by(Policy.name)).all()
+    ]
+    return HTMLResponse(layout(view.name, body, items=search_items(others)))

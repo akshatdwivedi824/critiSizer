@@ -40,6 +40,17 @@ class AspectScoreOut(BaseModel):
     review_date: date | None = None
 
 
+class PeopleAspectOut(BaseModel):
+    """The verified people's average for one aspect (accepted six-axis ratings).
+    Shown as its own hexagon, separate from the editors' evidence-based scores."""
+
+    code: str
+    name: str
+    # None until enough accepted ratings exist (the rubric's min_ratings).
+    average: float | None
+    count: int
+
+
 class PolicySummary(BaseModel):
     slug: str
     name: str
@@ -72,6 +83,8 @@ class PolicyDetail(PolicySummary):
     source_count: int = 0
     outlet_count: int = 0
     review_note: str = REVIEW_NOTE
+    people_aspects: list[PeopleAspectOut] = []
+    people_aspects_visible: bool = False
 
 
 class SnapshotOut(BaseModel):

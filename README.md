@@ -112,19 +112,53 @@ uv run python scripts/mark_aspects.py --help   # too early / no negative evidenc
 uv run python scripts/export_reviewed.py       # writes seed/reviewed.yaml
 ```
 
+People's ratings (weekly):
+
+```powershell
+uv run python scripts/screen_ratings.py        # pre-screen pending ratings (Gemini if a key is set)
+uv run python scripts/screen_ratings.py --no-model
+# then accept or reject each rating, and approve or reject leads, via /api/admin
+uv run python scripts/collect_leads.py --dry-run   # approved comment links -> source items
+uv run python scripts/collect_leads.py
+```
+
+## Rate it yourself
+
+Signed-in readers rate a policy on all six aspects, once; a rating is locked
+when sent. Each rating starts **pending** and counts only after a person accepts
+it. The weekly pre-screen (`rating_screen.py`) only advises: it flags
+straight-lining, extremes-only ratings, ratings far from the accepted average,
+bursts from new accounts and spammy comments, and (with a model) extracts any
+checkable claim from the comment.
+
+Accepted ratings build a **people's average per aspect**, shown once at least
+`min_ratings` (5) accepted ratings exist. These stay separate from the editors'
+evidence-based aspect scores; the mean of the six is the existing people's
+rating that feeds the overall number.
+
+Comments are never published. A comment with a checkable claim and a source link
+becomes a **lead**. An approved lead's link is stored as a source item (allowed
+outlets only) by `collect_leads.py`, and the normal scoring run and review
+queue decide whether it becomes a finding.
+
 ## Endpoints
 
 | Method | Path | What it does |
 |---|---|---|
 | GET | `/` | Home page: every policy with its rating |
 | GET | `/policies/{slug}` | One policy page |
+| GET | `/compare?a={slug}&b={slug}` | Two policies on one hexagon, aspect by aspect, with findings |
+| GET | `/rate?policy={slug}` | Rate a policy on six aspects (sign-in, comment, source link) |
 | GET | `/api/policies` | All policies with scores; cached 60 s (`X-Cache: HIT` or `MISS`) |
 | GET | `/api/policies/{slug}` | One policy with aspect scores and evidence |
 | GET | `/api/policies/{slug}/history` | Weekly snapshots, newest first |
 | POST | `/api/signup`, `/api/login` | Create an account, get a bearer token |
-| POST | `/api/policies/{slug}/ratings` | Rate a policy 0 to 100 (one per user; 5 attempts a minute, then 429) |
+| POST | `/api/policies/{slug}/ratings` | Rate a policy: `aspects` (all six, 0 to 100) or a single `value`, plus optional `comment` and `source_url`. One per user, locked once sent; 5 attempts a minute, then 429 |
+| GET | `/api/policies/{slug}/ratings/mine` | The signed-in user's rating of a policy (404 if none) |
 | GET | `/api/admin/ratings` | List ratings by status (admin token) |
-| POST | `/api/admin/ratings/{id}/accept`, `/reject` | Moderate a rating; writes an audit row |
+| POST | `/api/admin/ratings/{id}/accept`, `/reject` | Moderate a rating; writes an audit row. The list shows the pre-screen's flags, note and claim |
+| GET | `/api/admin/leads` | Comments with a checkable claim and a source (admin token) |
+| POST | `/api/admin/leads/{id}/approve`, `/reject` | Decide a lead; writes an audit row |
 | POST | `/api/admin/drafts/{id}/approve`, `/reject` | Review an AI draft (admin token) |
 | GET | `/health`, `/metrics` | Health check and metrics |
 
