@@ -18,7 +18,7 @@ from critisizer.schemas import (
     IndicatorOut,
     PolicyDetail,
 )
-from critisizer.ui_assets import PAGES_JS, SITE_CSS, SITE_JS
+from critisizer.ui_assets import PAGES_JS, POLICY_CSS, POLICY_JS, SITE_CSS, SITE_JS
 
 SCOPE_NOTE = (
     "Scores are editorial and record negatives only; this is not a full "
@@ -663,15 +663,19 @@ def layout(
     wide: bool = False,
     items: list[dict] | None = None,
     data: dict | None = None,
+    motion: bool = False,
 ) -> str:
     """The page shell. `wide` pages (Home, Compare, Rate) run edge to edge;
     policy pages keep the narrow reading column. `items` feeds the header
-    search; `data` feeds the interactive page script."""
+    search; `data` feeds the interactive page script; `motion` adds the
+    policy page animations."""
     script = THEME_SCRIPT + (SEARCH_SCRIPT if search else "")
     if items is not None:
         script += SITE_JS
     if data is not None:
         script += PAGES_JS
+    if motion:
+        script += POLICY_JS
     main = (
         f"<main class='page'>{body}</main>"
         if wide
@@ -686,7 +690,7 @@ def layout(
         "<link rel='stylesheet' href='https://fonts.googleapis.com/css2?"
         "family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;700"
         "&display=swap'>"
-        f"<script>{HEAD_SCRIPT}</script><style>{CSS}{SITE_CSS}</style></head><body>"
+        f"<script>{HEAD_SCRIPT}</script><style>{CSS}{SITE_CSS}{POLICY_CSS if motion else ''}</style></head><body>"
         f"{_header(active, items is not None)}{main}{_site_footer()}"
         f"{_json_script('cz-search', items) if items is not None else ''}"
         f"{_json_script('cz-data', data) if data is not None else ''}"

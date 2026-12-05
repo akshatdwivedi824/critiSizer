@@ -96,8 +96,10 @@ Open http://127.0.0.1:8000/ for the scorecard and http://127.0.0.1:8000/docs
 for the interactive API docs.
 
 ```powershell
-uv run pytest                                  # tests
-uv run ruff check .                            # lint
+.\scripts\check.ps1                            # Docker, migrations, lint, tests in one go
+.\scripts\check.ps1 -Serve                     # same, then seed and open the site
+uv run pytest                                  # tests only
+uv run ruff check .                            # lint only
 ```
 
 Working on the data (local database only; the scripts refuse any other host):

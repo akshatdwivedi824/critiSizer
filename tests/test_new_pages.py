@@ -79,3 +79,9 @@ def test_empty_site_pages_still_render(client):
 
 def test_page_data_is_ranked_like_the_home_list():
     assert page_data([])["policies"] == []
+
+
+def test_only_policy_pages_carry_the_policy_animations(client, two):
+    assert "countUp" in client.get("/policies/alpha").text
+    assert "countUp" not in client.get("/").text
+    assert "countUp" not in client.get("/compare").text

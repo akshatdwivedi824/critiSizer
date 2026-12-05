@@ -684,3 +684,103 @@ PAGES_JS = r"""
   })();
 })();
 """
+
+# Policy page motion. The page body itself is unchanged (render.policy_html);
+# this only animates it. Above the fold animates on load with CSS alone; the
+# aspect cards further down reveal as they scroll into view.
+POLICY_CSS = """
+.wrap > .note:first-child, .wrap > .head, .wrap > .nutshell, .wrap > .top {
+  animation: rise .7s cubic-bezier(.2,.7,.2,1) both; }
+.wrap > .head { animation-delay: .05s; }
+.wrap > .nutshell { animation-delay: .15s; }
+.wrap > .top { animation-delay: .25s; }
+.head .minibox svg { animation: hexpop .9s .2s cubic-bezier(.2,.7,.2,1) both; }
+.facts > div { animation: rise .5s cubic-bezier(.2,.7,.2,1) both; }
+.facts > div:nth-child(1) { animation-delay: .3s; } .facts > div:nth-child(2) { animation-delay: .38s; }
+.facts > div:nth-child(3) { animation-delay: .46s; } .facts > div:nth-child(4) { animation-delay: .54s; }
+.meter i { transform-origin: left center; animation: meter 1.3s .45s cubic-bezier(.2,.7,.2,1) both; }
+svg.hex:not(.mini) .proj-shape { transform-box: view-box; transform-origin: 210px 190px;
+  animation: hexgrow 1.1s .45s cubic-bezier(.2,.7,.2,1) both; }
+svg.hex:not(.mini) .seg { stroke-dasharray: 320; stroke-dashoffset: 320;
+  animation: draw 1s 1s ease-out forwards; }
+svg.hex:not(.mini) circle { transform-box: fill-box; transform-origin: center;
+  animation: pop .45s 1.25s cubic-bezier(.3,1.6,.5,1) both; }
+svg.hex:not(.mini) text.star { animation: rise .5s 1.5s ease-out both; }
+svg.hex:not(.mini) .ring { animation: fadein .8s .3s ease-out both; }
+svg.hex circle { transition: r .2s ease; }
+svg.hex circle:hover { r: 8; }
+.critique p { animation: rise .6s cubic-bezier(.2,.7,.2,1) both; }
+.critique p:nth-of-type(1) { animation-delay: .55s; } .critique p:nth-of-type(2) { animation-delay: .65s; }
+.critique p:nth-of-type(3) { animation-delay: .75s; } .critique p:nth-of-type(4) { animation-delay: .85s; }
+.critique p:nth-of-type(5) { animation-delay: .95s; } .critique p:nth-of-type(n+6) { animation-delay: 1.05s; }
+.mv .aspect, .mv .desc > .sect-h, .mv .starnote, .mv .wrap > .card, .mv .foot {
+  opacity: 0; transform: translateY(22px);
+  transition: opacity .7s cubic-bezier(.2,.7,.2,1), transform .7s cubic-bezier(.2,.7,.2,1); }
+.mv .aspect.in, .mv .desc > .sect-h.in, .mv .starnote.in, .mv .wrap > .card.in, .mv .foot.in {
+  opacity: 1; transform: none; }
+.aspect > summary { transition: background .25s ease; border-radius: 10px; }
+.aspect > summary:hover { background: color-mix(in srgb, var(--fg) 4%, transparent); }
+.aspect[open] > :not(summary) { animation: rise .45s cubic-bezier(.2,.7,.2,1) both; }
+.aspect .ind { transition: transform .25s ease; }
+.aspect .ind:hover { transform: translateX(4px); }
+.aspect.in .ind { animation: rise .55s cubic-bezier(.2,.7,.2,1) both; }
+.aspect.in .ind:nth-of-type(2) { animation-delay: .08s; } .aspect.in .ind:nth-of-type(3) { animation-delay: .16s; }
+.aspect.in .ind:nth-of-type(n+4) { animation-delay: .24s; }
+.badge { transition: color .3s ease; }
+.aspect > summary:hover .badge { color: var(--accent); }
+@keyframes meter { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+@keyframes hexgrow { from { opacity: 0; transform: scale(.15) rotate(-30deg); } to { opacity: 1; transform: none; } }
+@keyframes hexpop { from { opacity: 0; transform: scale(.6) rotate(-20deg); } to { opacity: 1; transform: none; } }
+@keyframes draw { to { stroke-dashoffset: 0; } }
+@keyframes pop { from { opacity: 0; transform: scale(0); } to { opacity: 1; transform: scale(1); } }
+@keyframes fadein { from { opacity: 0; } to { opacity: 1; } }
+"""
+
+POLICY_JS = r"""
+(function () {
+  var reduce = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
+  // Count a number up from 0, keeping its decimals and anything after it.
+  function countUp(el, ms, delay) {
+    var node = el.firstChild;
+    if (!node || node.nodeType !== 3) return;
+    var m = node.nodeValue.match(/^(\s*)(\d+(?:\.\d+)?)/);
+    if (!m) return;
+    var end = parseFloat(m[2]), dp = (m[2].split('.')[1] || '').length, rest = node.nodeValue.slice(m[0].length);
+    node.nodeValue = m[1] + (0).toFixed(dp) + rest;
+    setTimeout(function () {
+      var t0 = null;
+      function step(t) {
+        if (t0 === null) t0 = t;
+        var k = Math.min(1, (t - t0) / ms), e = 1 - Math.pow(1 - k, 3);
+        node.nodeValue = m[1] + (end * e).toFixed(dp) + rest;
+        if (k < 1) requestAnimationFrame(step);
+      }
+      requestAnimationFrame(step);
+    }, delay);
+  }
+  if (reduce) return;
+  [].forEach.call(document.querySelectorAll('.score .num:not(.none), .miniscore:not(.none)'), function (el) {
+    countUp(el, 1300, 450);
+  });
+  if (!('IntersectionObserver' in window)) return;
+  var targets = document.querySelectorAll('.aspect, .desc > .sect-h, .starnote, .wrap > .card, .foot');
+  if (!targets.length) return;
+  document.documentElement.classList.add('mv');
+  var io = new IntersectionObserver(function (entries) {
+    entries.forEach(function (en) {
+      if (!en.isIntersecting) return;
+      var el = en.target;
+      el.classList.add('in');
+      io.unobserve(el);
+      var badge = el.querySelector && el.querySelector(':scope > summary .badge');
+      if (badge) countUp(badge, 900, 150);
+    });
+  }, {rootMargin: '0px 0px -8% 0px', threshold: 0.08});
+  [].forEach.call(targets, function (el, i) {
+    // Already on screen at load: reveal with a short stagger instead of waiting.
+    var r = el.getBoundingClientRect();
+    if (r.top < innerHeight) { el.style.transitionDelay = Math.min(i, 6) * 60 + 'ms'; }
+    io.observe(el);
+  });
+})();
+"""

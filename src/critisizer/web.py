@@ -145,4 +145,6 @@ def policy_page(slug: str, session: SessionDep) -> HTMLResponse:
         build_policy_summary(session, p, rubric)
         for p in session.scalars(select(Policy).order_by(Policy.name)).all()
     ]
-    return HTMLResponse(layout(view.name, body, items=search_items(others)))
+    return HTMLResponse(
+        layout(view.name, body, items=search_items(others), motion=True)
+    )
