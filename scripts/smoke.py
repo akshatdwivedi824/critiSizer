@@ -46,14 +46,20 @@ def main(base: str) -> int:
             r = get(f"/api/policies/{slug}")
             if r is not None:
                 check(f"GET policy {slug}", r.status_code == 200, str(r.status_code))
+                if r.status_code == 200:
+                    check(
+                        "policy API carries the review note",
+                        r.json().get("review_note") == "AI-drafted, human-reviewed",
+                    )
             r = get(f"/api/policies/{slug}/history")
             if r is not None:
                 check("GET history", r.status_code == 200, str(r.status_code))
             r = get(f"/policies/{slug}")
             if r is not None:
                 check(
-                    "policy page carries the review note",
-                    r.status_code == 200 and "AI-drafted, human-reviewed" in r.text,
+                    "policy page loads",
+                    r.status_code == 200 and "<footer" in r.text,
+                    str(r.status_code),
                 )
         r = get("/policies/no-such-policy-xyz")
         if r is not None:
